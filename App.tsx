@@ -400,7 +400,7 @@ const App: React.FC = () => {
       case 'driver-management':
         return <DriverManagement drivers={drivers} onAddDriver={addDriver} onDeleteDriver={deleteDriver} />;
       case 'advanced-reports':
-        return <AdvancedReports expenses={expenses} drivers={drivers} />;
+        return <AdvancedReports expenses={expenses} drivers={drivers} maintenance={maintenance} trucks={trucks} />;
       case 'tracking':
         return <TrackingMap 
            trackingData={trackingData} 
