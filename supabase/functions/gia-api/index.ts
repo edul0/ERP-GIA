@@ -102,22 +102,25 @@ Deno.serve(async (req: Request) => {
    }
    if(changes.length>5000) return respond({error:"Alterações demais de uma vez."},413);
    const touched=new Set<string>();
+   const clean:RecordChange[]=[];
    for(const change of changes){
-    if(!CATEGORIES.includes(change?.category) || typeof change.id!=="string" || !change.id || change.id.length>100 || typeof change.position!=="number" || !Number.isFinite(change.position)) return respond({error:"Alteração inválida."},400);
-    if(change.data!==null && (!(recordSchemas as any)[change.category].safeParse(change.data).success || recordId(change.data)!==change.id)) return respond({error:"A alteração contém dados inválidos. Nenhum registro foi substituído."},400);
+    if(!CATEGORIES.includes(change?.category) || typeof change.id!=="string" || !change.id || change.id.length>100 || typeof change.position!=="number" || !Number.isFinite(change.position) || change.data===undefined) return respond({error:"Alteração inválida."},400);
+    let data:unknown=null;
+    if(change.data!==null){
+     // Grava só o que passou na validação (campos desconhecidos são descartados).
+     const parsed=(recordSchemas as any)[change.category].safeParse(change.data);
+     if(!parsed.success || recordId(parsed.data)!==change.id) return respond({error:"A alteração contém dados inválidos. Nenhum registro foi substituído."},400);
+     data=parsed.data;
+    }
+    clean.push({category:change.category,id:change.id,data,position:change.position});
     touched.add(change.category);
    }
+   changes=clean;
    if(touched.has("maintenance") && !canManageMaintenance(user)) return respond({error:"Seu perfil não permite alterar manutenção."},403);
    if(user.role==="mechanic" && [...touched].some(category=>category!=="maintenance")) return respond({error:"Seu perfil permite alterar apenas manutenção."},403);
-   // Mantém os vínculos: despesa precisa de motorista, manutenção precisa de veículo.
-   const {data:current}=await loadRecords(workspaceId);
-   const alive=(category:Category)=>{const ids=new Set(current[category].map(recordId));for(const change of changes) if(change.category===category) change.data===null?ids.delete(change.id):ids.add(change.id);return ids;};
-   const drivers=alive("drivers"),trucks=alive("trucks");
-   const finalOf=(category:Category)=>{const map=new Map(current[category].map(item=>[recordId(item),item as any]));for(const change of changes) if(change.category===category) change.data===null?map.delete(change.id):map.set(change.id,change.data);return [...map.values()];};
-   if(finalOf("expenses").some(item=>!drivers.has(item.driverId))) return respond({error:"Há lançamentos associados a motoristas inexistentes."},409);
-   if(finalOf("maintenance").some(item=>!trucks.has(item.truckId))) return respond({error:"Há manutenções associadas a veículos inexistentes."},409);
    if(!changes.length){const {revision}=await loadRecords(workspaceId);return respond({revision});}
    const result=await db.rpc("gia_apply_changes",{p_workspace:workspaceId,p_user:user.id,p_changes:changes});
+   if(result.error?.code==="P0003")return respond({error:result.error.message+" Nenhum registro foi substituído."},409);
    if(result.error?.code==="P0002")return respond({error:"Outro funcionário está editando uma ficha alterada. Aguarde a conclusão; suas alterações continuam na tela."},409);
    if(result.error) throw result.error;
    return respond({revision:Number(result.data)});

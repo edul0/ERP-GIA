@@ -98,17 +98,30 @@ create function public.gia_apply_changes(p_workspace text, p_user text, p_change
 language plpgsql security invoker set search_path='' as $$
 declare c jsonb;
 begin
+ -- Um salvamento por vez na mesma base: evita que duas gravações quebrem vínculos entre si.
+ perform pg_advisory_xact_lock(hashtext(p_workspace));
  for c in select value from jsonb_array_elements(p_changes) loop
-  if jsonb_typeof(c->'data') is distinct from 'object' then
+  if jsonb_typeof(c->'data') = 'null' then
    update public.gia_records set deleted_at = now(), updated_by = p_user
    where workspace_id = p_workspace and category = c->>'category' and id = c->>'id' and deleted_at is null;
-  else
+  elsif jsonb_typeof(c->'data') = 'object' then
    insert into public.gia_records(workspace_id, category, id, data, position, updated_by)
    values (p_workspace, c->>'category', c->>'id', c->'data', coalesce((c->>'position')::double precision, 0), p_user)
    on conflict (workspace_id, category, id) do update
    set data = excluded.data, deleted_at = null, updated_by = excluded.updated_by; -- editar não muda a posição na lista
+  else
+   raise exception 'Invalid change' using errcode = '22023';
   end if;
  end loop;
+ -- Vínculos conferidos dentro da mesma transação: se quebrar, nada do lote é gravado.
+ if exists(select 1 from public.gia_records e where e.workspace_id = p_workspace and e.category = 'expenses' and e.deleted_at is null
+   and not exists(select 1 from public.gia_records d where d.workspace_id = p_workspace and d.category = 'drivers' and d.deleted_at is null and d.id = e.data->>'driverId')) then
+  raise exception 'Há lançamentos associados a motoristas inexistentes.' using errcode = 'P0003';
+ end if;
+ if exists(select 1 from public.gia_records m where m.workspace_id = p_workspace and m.category = 'maintenance' and m.deleted_at is null
+   and not exists(select 1 from public.gia_records t where t.workspace_id = p_workspace and t.category = 'trucks' and t.deleted_at is null and t.id = m.data->>'truckId')) then
+  raise exception 'Há manutenções associadas a veículos inexistentes.' using errcode = 'P0003';
+ end if;
  return (select coalesce(max(change_seq), 0) from public.gia_records where workspace_id = p_workspace);
 end $$;
 
