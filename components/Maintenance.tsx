@@ -81,6 +81,16 @@ export const Maintenance: React.FC<MaintenanceProps> = ({ maintenance, trucks, o
     setShowForm(true);
   };
 
+  // Concluir (ou reabrir) direto na lista, sem abrir o formulário.
+  const toggleStatus = (record: MaintenanceRecord) => {
+    if (!onUpdateMaintenance) return;
+    try {
+      onUpdateMaintenance({ ...record, status: record.status === 'pending' ? 'completed' : 'pending' });
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : 'Não foi possível alterar o status.');
+    }
+  };
+
   const handleDelete = (id: string) => {
     if (window.confirm('Tem certeza que deseja excluir este registro de manutenção?')) {
       if (onDeleteMaintenance) {
@@ -298,6 +308,17 @@ export const Maintenance: React.FC<MaintenanceProps> = ({ maintenance, trucks, o
               className="w-full p-2 border rounded-md"
             />
           </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Status</label>
+            <select
+              value={formData.status}
+              onChange={e => setFormData({...formData, status: e.target.value as any})}
+              className="w-full p-2 border rounded-md"
+            >
+              <option value="pending">Pendente</option>
+              <option value="completed">Concluído</option>
+            </select>
+          </div>
           <div className="lg:col-span-3 flex justify-end">
             <button type="submit" className="px-6 py-2 bg-green-600 text-white font-bold rounded-lg hover:bg-green-700">
               Salvar Ordem
@@ -381,7 +402,16 @@ export const Maintenance: React.FC<MaintenanceProps> = ({ maintenance, trucks, o
                   <td className="p-4">{getStatusBadge(m.status)}</td>
                   <td className="p-4 text-right">
                     <div className="flex items-center justify-end gap-2">
-                      <button 
+                      <button
+                        disabled={!canEdit || !onUpdateMaintenance}
+                        onClick={() => toggleStatus(m)}
+                        className={`p-1.5 rounded-lg transition-colors ${m.status === 'pending' ? 'text-green-600 hover:bg-green-50' : 'text-yellow-600 hover:bg-yellow-50'}`}
+                        title={m.status === 'pending' ? 'Marcar como concluída' : 'Voltar para pendente'}
+                        aria-label={m.status === 'pending' ? 'Marcar como concluída' : 'Voltar para pendente'}
+                      >
+                        {m.status === 'pending' ? <CheckCircle size={18} /> : <Clock size={18} />}
+                      </button>
+                      <button
                         disabled={!canEdit}
                         onClick={() => handleEdit(m)}
                         className="p-1.5 text-brand-600 hover:bg-brand-50 rounded-lg transition-colors"
