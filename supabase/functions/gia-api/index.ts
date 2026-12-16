@@ -1,9 +1,23 @@
 import {canManageMaintenance} from './lib/permissions.ts';
 import { createClient } from "npm:@supabase/supabase-js@2.99.3";
-import { parseData, emptyData } from "./lib/data.ts";
+import { parseData, emptyData, recordSchemas } from "./lib/data.ts";
+import { CATEGORIES, diffRecords, recordId, type Category, type RecordChange } from "./lib/records.ts";
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
 const allowedOrigins = ["https://giafrotas.vercel.app", "http://127.0.0.1:3001", "http://localhost:3001"];
 const hash = async (value: string) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)))].map(v => v.toString(16).padStart(2,"0")).join("");
+// Carrega todos os registros ativos, em páginas de 1000 (limite do Supabase por consulta).
+async function loadRecords(workspaceId: string) {
+ const data: Record<Category, unknown[]> = { expenses: [], drivers: [], trucks: [], maintenance: [], trackingData: [] };
+ for (let from = 0; ; from += 1000) {
+  const page = await db.from("gia_records").select("category,data").eq("workspace_id", workspaceId).is("deleted_at", null).order("position").order("updated_at", { ascending: false }).order("id").range(from, from + 999);
+  if (page.error) throw page.error;
+  for (const row of page.data) data[row.category as Category].push(row.data);
+  if (page.data.length < 1000) break;
+ }
+ const last = await db.from("gia_records").select("change_seq").eq("workspace_id", workspaceId).order("change_seq", { ascending: false }).limit(1).maybeSingle();
+ if (last.error) throw last.error;
+ return { data, revision: Number(last.data?.change_seq || 0) };
+}
 Deno.serve(async (req: Request) => {
  const origin = req.headers.get("origin") || "";
  const headers = { "Access-Control-Allow-Origin": allowedOrigins.includes(origin) ? origin : allowedOrigins[0], "Access-Control-Allow-Headers": "authorization, content-type, apikey", "Access-Control-Allow-Methods": "GET,POST,PUT,OPTIONS", "Content-Type": "application/json", "Cache-Control": "no-store", "Vary": "Origin" };
@@ -69,32 +83,46 @@ Deno.serve(async (req: Request) => {
    return respond({ok:true});
   }
   if(action==="data" && req.method==="GET") {
-   const current=await db.from("gia_workspaces").select("*").eq("id",workspaceId).maybeSingle(); if(current.error) throw current.error;
-   let data=current.data ? {...current.data.data,revision:current.data.revision} : emptyData();
+   const {data:records,revision}=await loadRecords(workspaceId);
+   const data:any={...records,revision};
    if(user.role==="admin") { const users=await db.from("gia_users").select("id,username,role").eq("disabled",false); if(users.error) throw users.error; data.users=users.data||[]; } else data.users=[];
    return respond({...parseData(data),workspaceOwner:owner});
   }
   if(action==="data" && req.method==="PUT") {
    if(user.role==="viewer") return respond({error:"Seu perfil permite apenas consulta."},403);
-   if(Number(req.headers.get("content-length")||0)>8000000) return respond({error:"Base grande demais. Envie anexos pelo armazenamento."},413);
-   const input=parseData(await req.json());
-   const current=await db.from("gia_workspaces").select("*").eq("id",workspaceId).maybeSingle(); if(current.error) throw current.error;
-   if((current.data?.revision||0)!==input.revision) return respond({error:"Outra aba salvou alterações. Recarregue a base antes de salvar."},409);
-   const baseline=current.data?.data||emptyData();
-   const changed=(key:string)=>JSON.stringify(input[key])!==JSON.stringify(baseline[key]);
-   if(changed('maintenance') && !canManageMaintenance(user))return respond({error:"Seu perfil não permite alterar manutenção."},403);
-   if(user.role==="mechanic" && ["expenses","drivers","trucks","trackingData"].some(changed)) return respond({error:"Seu perfil permite alterar apenas manutenção."},403);
-   const {users,revision,...data}=input;
-   const next=revision+1;
-   let result;
-   if(current.data) result=await db.from("gia_workspaces").update({data,revision:next,updated_by:user.id,updated_at:new Date().toISOString()}).eq("id",workspaceId).eq("revision",revision).select("revision").maybeSingle();
-   else result=await db.from("gia_workspaces").insert({id:workspaceId,data,revision:next}).select("revision").single();
-   if(result.error?.code==="23505" || (!result.error && !result.data)) return respond({error:"Outra aba salvou alterações. Recarregue antes de salvar."},409);
+   if(Number(req.headers.get("content-length")||0)>8000000) return respond({error:"Alterações grandes demais. Envie anexos pelo armazenamento."},413);
+   const body=await req.json();
+   let changes:RecordChange[];
+   if(Array.isArray(body?.changes)) changes=body.changes;
+   else {
+    // Aba aberta antes da atualização: aceita só se ela carregou a base antiga e calcula o que mudou em relação a ela.
+    const legacy=await db.from("gia_workspaces").select("data,revision").eq("id",workspaceId).maybeSingle(); if(legacy.error) throw legacy.error;
+    if(!legacy.data || body?.revision!==legacy.data.revision) return respond({error:"O sistema foi atualizado. Recarregue a página (F5) para continuar salvando."},409);
+    changes=diffRecords(legacy.data.data,parseData(body) as any);
+   }
+   if(changes.length>5000) return respond({error:"Alterações demais de uma vez."},413);
+   const touched=new Set<string>();
+   for(const change of changes){
+    if(!CATEGORIES.includes(change?.category) || typeof change.id!=="string" || !change.id || change.id.length>100 || typeof change.position!=="number" || !Number.isFinite(change.position)) return respond({error:"Alteração inválida."},400);
+    if(change.data!==null && (!(recordSchemas as any)[change.category].safeParse(change.data).success || recordId(change.data)!==change.id)) return respond({error:"A alteração contém dados inválidos. Nenhum registro foi substituído."},400);
+    touched.add(change.category);
+   }
+   if(touched.has("maintenance") && !canManageMaintenance(user)) return respond({error:"Seu perfil não permite alterar manutenção."},403);
+   if(user.role==="mechanic" && [...touched].some(category=>category!=="maintenance")) return respond({error:"Seu perfil permite alterar apenas manutenção."},403);
+   // Mantém os vínculos: despesa precisa de motorista, manutenção precisa de veículo.
+   const {data:current}=await loadRecords(workspaceId);
+   const alive=(category:Category)=>{const ids=new Set(current[category].map(recordId));for(const change of changes) if(change.category===category) change.data===null?ids.delete(change.id):ids.add(change.id);return ids;};
+   const drivers=alive("drivers"),trucks=alive("trucks");
+   const finalOf=(category:Category)=>{const map=new Map(current[category].map(item=>[recordId(item),item as any]));for(const change of changes) if(change.category===category) change.data===null?map.delete(change.id):map.set(change.id,change.data);return [...map.values()];};
+   if(finalOf("expenses").some(item=>!drivers.has(item.driverId))) return respond({error:"Há lançamentos associados a motoristas inexistentes."},409);
+   if(finalOf("maintenance").some(item=>!trucks.has(item.truckId))) return respond({error:"Há manutenções associadas a veículos inexistentes."},409);
+   if(!changes.length){const {revision}=await loadRecords(workspaceId);return respond({revision});}
+   const result=await db.rpc("gia_apply_changes",{p_workspace:workspaceId,p_user:user.id,p_changes:changes});
    if(result.error?.code==="P0002")return respond({error:"Outro funcionário está editando uma ficha alterada. Aguarde a conclusão; suas alterações continuam na tela."},409);
    if(result.error) throw result.error;
-   return respond({revision:next});
+   return respond({revision:Number(result.data)});
   }
-  if(action==="upload" && req.method==="POST") {
+ if(action==="upload" && req.method==="POST") {
    if(user.role==="viewer") return respond({error:"Seu perfil permite apenas consulta."},403);
    const form=await req.formData(); const file=form.get("file");
    const types=["image/jpeg","image/png","image/webp","application/pdf","text/csv","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","application/vnd.openxmlformats-officedocument.wordprocessingml.document"];
@@ -106,8 +134,8 @@ Deno.serve(async (req: Request) => {
   if(action==="file" && req.method==="POST") {
    const {path}=await req.json();
    if(typeof path!=="string" || path.includes("..")) return respond({error:"Anexo não autorizado."},403);
-   const base=await db.from("gia_workspaces").select("data").eq("id",workspaceId).single();if(base.error)throw base.error;
-   const linked=(base.data.data.expenses||[]).some((record:any)=>(record.attachments||[]).some((attachment:any)=>attachment.path===path));
+   const base=await loadRecords(workspaceId);
+   const linked=(base.data.expenses as any[]).some((record:any)=>(record.attachments||[]).some((attachment:any)=>attachment.path===path));
    if(!path.startsWith(owner+"/") && !linked) return respond({error:"Anexo não autorizado."},403);
    const result=await db.storage.from("gia-attachments").createSignedUrl(path,300); if(result.error) throw result.error;
    return respond({url:result.data.signedUrl});
