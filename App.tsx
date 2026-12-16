@@ -23,7 +23,7 @@ const Maintenance = lazy(() => import('./components/Maintenance').then(module =>
 const DRE = lazy(() => import('./components/DRE').then(module => ({ default: module.DRE })));
 import { APIProvider } from '@vis.gl/react-google-maps';
 import { SaveIcon } from './components/icons/SaveIcon';
-import { fetchUserData, saveUserData } from './services/firebaseService';
+import { fetchUserData, saveUserData } from './services/dataService';
 import InstallApp from './components/InstallApp';
 
 const VIEW_ROLES: Record<View, Role[]> = {

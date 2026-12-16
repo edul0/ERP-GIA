@@ -46,7 +46,7 @@ export type Role = 'admin' | 'user' | 'mechanic' | 'finance' | 'viewer';
 export interface User {
   id: string;
   username: string;
-  password?: string; // Used only by isolated demonstration accounts; cloud authentication uses Firebase Auth.
+  password?: string; // Used only by isolated demonstration accounts; online, o login é feito pela função gia-api.
   role: Role;
   profilePicture?: string;
 }
