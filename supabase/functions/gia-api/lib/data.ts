@@ -22,12 +22,18 @@ const expenseSchema = z.object({
  }).optional()
 }).refine(value => validateExpense(value) === null, 'Lançamento inválido');
 const location = z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180), timestamp: text, speed: number });
+const driverSchema = z.object({ id: text, name: text });
+const truckSchema = z.object({ id: text, plate: text, model: text, year: z.number().int().min(1900).max(2200), status: z.enum(['active', 'maintenance', 'idle']), lastOdometer: number, nextMaintenanceOdometer: number.optional() });
+const maintenanceSchema = z.object({ id: text, truckId: text, date, type: z.enum(['tire', 'oil', 'preventive', 'corrective']), description: text, cost: number, odometer: number, status: z.enum(['pending', 'completed']) });
+const trackingSchema = z.object({ driverId: text, driverName: text, lastUpdate: text, currentLocation: location, routeHistory: z.array(location), pendingCargos: z.array(z.object({ id: text, description: text, destination: text, lat: z.number(), lng: z.number(), priority: z.enum(['low', 'medium', 'high']), deadline: text, value: number })) });
+// Validação de um registro isolado, usada ao salvar só o que mudou.
+export const recordSchemas = { expenses: expenseSchema, drivers: driverSchema, trucks: truckSchema, maintenance: maintenanceSchema, trackingData: trackingSchema };
 const schema = z.object({
- expenses: z.array(expenseSchema), drivers: z.array(z.object({ id: text, name: text })),
+ expenses: z.array(expenseSchema), drivers: z.array(driverSchema),
  users: z.array(z.object({ id: text, username: text, role: roleSchema, password: z.string().optional(), profilePicture: z.string().optional() })).default([]),
- trucks: z.array(z.object({ id: text, plate: text, model: text, year: z.number().int().min(1900).max(2200), status: z.enum(['active', 'maintenance', 'idle']), lastOdometer: number, nextMaintenanceOdometer: number.optional() })).default([]),
- maintenance: z.array(z.object({ id: text, truckId: text, date, type: z.enum(['tire', 'oil', 'preventive', 'corrective']), description: text, cost: number, odometer: number, status: z.enum(['pending', 'completed']) })).default([]),
- trackingData: z.array(z.object({ driverId: text, driverName: text, lastUpdate: text, currentLocation: location, routeHistory: z.array(location), pendingCargos: z.array(z.object({ id: text, description: text, destination: text, lat: z.number(), lng: z.number(), priority: z.enum(['low', 'medium', 'high']), deadline: text, value: number })) })).default([]),
+ trucks: z.array(truckSchema).default([]),
+ maintenance: z.array(maintenanceSchema).default([]),
+ trackingData: z.array(trackingSchema).default([]),
  revision: z.number().int().nonnegative().default(0)
 });
 export interface UserData { expenses: Expense[]; drivers: Driver[]; users: User[]; trucks: Truck[]; maintenance: MaintenanceRecord[]; trackingData: DriverTracking[]; revision: number; }
