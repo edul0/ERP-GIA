@@ -2,7 +2,9 @@ import {csvCell} from '../lib/csv';
 import { localDateKey, displayDate } from '../lib/finance';
 import {currency,sumMoney} from '../lib/finance';
 import {buildReport,reportLogo} from '../lib/report';
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
+import { onlineEnabled, onlineRequest } from '../services/online';
+import { releaseAfterSave } from '../services/editing';
 import { MaintenanceRecord, Truck } from '../types';
 import { Wrench, Calendar, DollarSign, PenTool, CheckCircle, Clock, Pencil, Trash2, Filter, Download } from 'lucide-react';
 import { DecimalInput } from './DecimalInput';
@@ -31,6 +33,27 @@ export const Maintenance: React.FC<MaintenanceProps> = ({ maintenance, trucks, o
     status: 'pending' as any
   });
 
+  const [editReady, setEditReady] = useState(true);
+
+  // Reserva a ficha enquanto ela está aberta, para dois funcionários não editarem a mesma manutenção.
+  useEffect(() => {
+    if (!editingId || !onlineEnabled) { setEditReady(true); return; }
+    let active = true;
+    setEditReady(false);
+    const claim = () => {
+      void onlineRequest('editing', { method: 'POST', body: JSON.stringify({ id: editingId }) })
+        .then(() => { if (active) { setEditReady(true); setFormError(''); } })
+        .catch(e => { if (active) { setEditReady(false); setFormError(e.message); } });
+    };
+    claim();
+    const timer = window.setInterval(claim, 45000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [editingId]);
+
+  const releaseEdit = (id: string | null) => {
+    if (id && onlineEnabled) void onlineRequest('editing', { method: 'POST', body: JSON.stringify({ id, release: true }) }).catch(() => {});
+  };
+
   const [filterTruck, setFilterTruck] = useState('all');
   const [filterType, setFilterType] = useState('all');
   const [filterYear, setFilterYear] = useState('all');
@@ -38,6 +61,7 @@ export const Maintenance: React.FC<MaintenanceProps> = ({ maintenance, trucks, o
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
+    if (!editReady) { setFormError('Aguarde: esta ficha está reservada por outro funcionário.'); return; }
     try {
     if (editingId && onUpdateMaintenance) {
       onUpdateMaintenance({
@@ -54,6 +78,7 @@ export const Maintenance: React.FC<MaintenanceProps> = ({ maintenance, trucks, o
       });
     }
     } catch (error) { setFormError(error instanceof Error ? error.message : 'Não foi possível salvar.'); return; }
+    if (editingId && onlineEnabled) releaseAfterSave(editingId);
     setShowForm(false);
     setEditingId(null);
     setFormData({
@@ -68,6 +93,7 @@ export const Maintenance: React.FC<MaintenanceProps> = ({ maintenance, trucks, o
   };
 
   const handleEdit = (record: MaintenanceRecord) => {
+    if (editingId && editingId !== record.id) releaseEdit(editingId);
     setFormData({
       truckId: record.truckId,
       date: new Date(record.date).toISOString().split('T')[0],
@@ -195,6 +221,7 @@ export const Maintenance: React.FC<MaintenanceProps> = ({ maintenance, trucks, o
             disabled={!canEdit}
             onClick={() => {
               if (showForm) {
+                releaseEdit(editingId);
                 setShowForm(false);
                 setEditingId(null);
               } else {
@@ -299,7 +326,7 @@ export const Maintenance: React.FC<MaintenanceProps> = ({ maintenance, trucks, o
             />
           </div>
           <div className="lg:col-span-3 flex justify-end">
-            <button type="submit" className="px-6 py-2 bg-green-600 text-white font-bold rounded-lg hover:bg-green-700">
+            <button type="submit" disabled={!editReady} className="disabled:opacity-50 px-6 py-2 bg-green-600 text-white font-bold rounded-lg hover:bg-green-700">
               Salvar Ordem
             </button>
           </div>
