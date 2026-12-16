@@ -152,8 +152,25 @@ const App: React.FC = () => {
     try {
         if (!dataReady) throw new Error('A base não foi carregada. Salvamento bloqueado.');
         if (currentUser.role === 'viewer') throw new Error('Seu perfil permite apenas consulta.');
-        const nextRevision = await saveUserData({ expenses, drivers, users, trucks, maintenance, trackingData, revision }, currentUser);
-        setRevision(nextRevision); setSavedSnapshot(snapshot); setDataError(''); setLastSaved(new Date());
+        // Se outro funcionário salvou antes, junta as alterações dos dois e tenta de novo.
+        const original: UserData = { expenses, drivers, users, trucks, maintenance, trackingData, revision };
+        const [be, bd, bu, bt, bm, btr] = JSON.parse(savedSnapshot);
+        let base: UserData = { expenses: be, drivers: bd, users: bu, trucks: bt, maintenance: bm, trackingData: btr, revision };
+        let payload = original;
+        let nextRevision = 0;
+        for (let attempt = 0; ; attempt++) {
+          try { nextRevision = await saveUserData(payload, currentUser); break; }
+          catch (error) {
+            if (isDemo || attempt >= 3 || !(error instanceof Error) || !/Outra aba salvou/.test(error.message)) throw error;
+            const remote = await fetchUserData(currentUser);
+            payload = { ...mergeCompanyData(base, payload, remote, true), users: remote.users, revision: remote.revision };
+            base = remote;
+          }
+        }
+        if (payload !== original) {
+          setExpenses(payload.expenses); setDrivers(payload.drivers); setUsers(payload.users); setTrucks(payload.trucks); setMaintenance(payload.maintenance); setTrackingData(payload.trackingData);
+        }
+        setRevision(nextRevision); setSavedSnapshot(payload === original ? snapshot : JSON.stringify([payload.expenses, payload.drivers, payload.users, payload.trucks, payload.maintenance, payload.trackingData])); setDataError(''); setLastSaved(new Date());
         showToast(isDemo ? 'Dados salvos neste navegador.' : 'Dados confirmados na nuvem.');
     } catch (error) {
         console.error("Failed to save data to cloud:", error);
@@ -163,7 +180,7 @@ const App: React.FC = () => {
         setIsLoading(false);
         setLoadingMessage('');
     }
-  }, [currentUser, expenses, drivers, users, trucks, maintenance, trackingData, revision, snapshot, dataReady, showToast]);
+  }, [currentUser, expenses, drivers, users, trucks, maintenance, trackingData, revision, snapshot, savedSnapshot, dataReady, showToast]);
 
   useEffect(() => {
     if (isDemo || !currentUser || currentUser.role === 'viewer' || !hasUnsavedChanges || isLoading) return;
