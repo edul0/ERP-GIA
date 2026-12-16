@@ -1,20 +1,31 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# ERP GIA
 
-# Run and deploy your AI Studio app
+Controle de frota: fichas de viagem, despesas, manutenção, veículos, motoristas e relatórios.
 
-This contains everything you need to run your app locally.
+## Como funciona
 
-View your app in AI Studio: https://ai.studio/apps/d7a1b484-47ae-4cbb-b326-9648a93caeff
+- **App:** React + Vite, publicado na Vercel (`giafrotas.vercel.app`).
+- **Servidor:** função `gia-api` no Supabase (`supabase/functions/gia-api`). O app só fala com ela; o banco não aceita acesso direto do navegador.
+- **Banco:** uma linha por registro em `gia_records`, com histórico em `gia_record_history` e auditoria em `gia_audit`. Excluir só marca `deleted_at`.
 
-## Run Locally
+## Rodar localmente
 
-**Prerequisites:**  Node.js
+```bash
+npm install
+npm run dev
+```
 
+Com `VITE_DATA_MODE=demo` o app roda sem banco, com dados de exemplo salvos no navegador.
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+## Testes
+
+```bash
+npm test
+npm run lint
+```
+
+## Publicar a função
+
+```bash
+npx supabase functions deploy gia-api --project-ref ghnhunsbdgbcchycxjsn
+```
