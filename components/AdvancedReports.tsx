@@ -1,8 +1,9 @@
 import { expenseReport } from '../lib/report';
 import { tripCosts } from '../lib/finance';
+import { kmIndicators, plateKey, vehicleResults } from '../lib/analytics';
 
 import React, { useMemo, useState } from 'react';
-import { Expense, Driver } from '../types';
+import { Expense, Driver, MaintenanceRecord, Truck } from '../types';
 import { ChartBarIcon } from './icons/ChartBarIcon';
 import { TrendingUpIcon } from './icons/TrendingUpIcon';
 import { TrendingDownIcon } from './icons/TrendingDownIcon';
@@ -11,12 +12,12 @@ import { DocumentDownloadIcon } from './icons/DocumentDownloadIcon';
 import { PieChart, Pie, Cell, Tooltip, Legend, ResponsiveContainer } from 'recharts';
 import SearchableSelect from './SearchableSelect';
 import { downloadFile } from '../utils/download';
-import html2canvas from 'html2canvas';
-import { jsPDF } from 'jspdf';
 
 interface AdvancedReportsProps {
   expenses: Expense[];
   drivers: Driver[];
+  maintenance?: MaintenanceRecord[];
+  trucks?: Truck[];
 }
 
 const StatCard: React.FC<{ title: string; value: string; icon: React.ReactNode; subtext?: string; }> = ({ title, value, icon, subtext }) => (
@@ -32,7 +33,7 @@ const StatCard: React.FC<{ title: string; value: string; icon: React.ReactNode; 
     </div>
 );
 
-const AdvancedReports: React.FC<AdvancedReportsProps> = ({ expenses, drivers }) => {
+const AdvancedReports: React.FC<AdvancedReportsProps> = ({ expenses, drivers, maintenance = [], trucks = [] }) => {
     const [selectedDriverId, setSelectedDriverId] = useState<string>('all');
     const [fleet,setFleet]=useState('all');
     const [plate,setPlate]=useState('');
@@ -172,12 +173,19 @@ const AdvancedReports: React.FC<AdvancedReportsProps> = ({ expenses, drivers }) 
             .sort((a, b) => a.month.localeCompare(b.month));
     }, [filteredExpenses]);
     
+    // Manutenção segue o período e a placa escolhidos. Não é filtrada por motorista (não tem motorista).
+    const filteredMaintenance = useMemo(() => maintenance.filter(m => (!startDate || m.date >= startDate) && (!endDate || m.date <= endDate)
+        && (!plate || plateKey(trucks.find(t => t.id === m.truckId)?.plate) === plateKey(plate))), [maintenance, trucks, startDate, endDate, plate]);
+    const vehicles = useMemo(() => vehicleResults(filteredExpenses, fleet === 'external' ? [] : filteredMaintenance, trucks), [filteredExpenses, filteredMaintenance, trucks, fleet]);
+    const km = useMemo(() => kmIndicators(filteredExpenses), [filteredExpenses]);
+
     const formatMonth = (monthKey: string) => {
         const [year, month] = monthKey.split('-');
         return new Date(parseInt(year), parseInt(month) - 1).toLocaleString('pt-BR', { month: 'long', year: 'numeric' });
     };
 
-    const COLORS = ['#0088FE', '#00C49F', '#FFBB28', '#FF8042', '#AF19FF'];
+    // Uma cor por categoria de despesa (são 8), para nenhuma se repetir.
+    const COLORS = ['#17663c', '#2f8fd8', '#e0a526', '#d9534f', '#8e5bd9', '#26a69a', '#f07c3a', '#7a8b99'];
     const expenseLabels: { [key: string]: string } = {
         fueling: 'Abastecimento',
         toll: 'Pedágio',
@@ -305,7 +313,7 @@ const AdvancedReports: React.FC<AdvancedReportsProps> = ({ expenses, drivers }) 
     );
 
     return (
-        <div className="space-y-8"><section className="surface"><p className="eyebrow">ANÁLISE DA OPERAÇÃO</p><h2 className="text-2xl font-bold text-brand-900">B.I. — Comparações e resultados</h2><p className="mt-2 text-sm text-gray-500">Compare períodos, motoristas e veículos. Os filtros abaixo afetam todas as análises e a exportação.</p><div className="flex flex-wrap items-end gap-4 mt-4"><label className="text-sm">Frota<select className="sheet-input" value={fleet} onChange={e=>setFleet(e.target.value)}><option value="all">Todas</option><option value="internal">Interna</option><option value="external">Externa</option></select></label><label className="text-sm">Placa<select className="sheet-input" value={plate} onChange={e=>setPlate(e.target.value)}><option value="">Todas</option>{[...new Set(expenses.map(e=>e.licensePlate))].sort().map(value=><option key={value}>{value}</option>)}</select></label><button className="text-sm underline" onClick={()=>{setFleet('all');setPlate('');setSelectedDriverId('all');setStartDate('');setEndDate('');setDriverSearchTerm('');}}>Limpar todos os filtros</button><span className="text-sm text-gray-500">{filteredExpenses.length} de {expenses.length} fichas no filtro</span></div></section>
+        <div className="space-y-8"><section className="surface"><p className="eyebrow">ANÁLISE DA OPERAÇÃO</p><h2 className="text-2xl font-bold text-brand-900">B.I. — Comparações e resultados</h2><p className="mt-2 text-sm text-gray-500">Compare motoristas, veículos e meses. Os filtros abaixo afetam todas as análises e a exportação.</p><div className="flex flex-wrap items-end gap-4 mt-4"><label className="text-sm">Frota<select className="sheet-input" value={fleet} onChange={e=>setFleet(e.target.value)}><option value="all">Todas</option><option value="internal">Interna</option><option value="external">Externa</option></select></label><label className="text-sm">Placa<select className="sheet-input" value={plate} onChange={e=>setPlate(e.target.value)}><option value="">Todas</option>{[...new Set(expenses.map(e=>e.licensePlate))].sort().map(value=><option key={value}>{value}</option>)}</select></label><button className="text-sm underline" onClick={()=>{setFleet('all');setPlate('');setSelectedDriverId('all');setStartDate('');setEndDate('');setDriverSearchTerm('');}}>Limpar todos os filtros</button><span className="text-sm text-gray-500">{filteredExpenses.length} de {expenses.length} fichas no filtro</span></div></section>
             <div className="bg-white p-4 rounded-lg shadow-md mb-6 flex justify-between items-center flex-wrap gap-4 no-print">
                 <div className="flex items-center gap-4 flex-wrap">
                     <div className="w-full sm:w-auto min-w-[250px]">
@@ -360,6 +368,49 @@ const AdvancedReports: React.FC<AdvancedReportsProps> = ({ expenses, drivers }) 
                 <StatCard title="Despesas Totais" value={formatCurrency(overallStats.totalExpenses)} icon={<TrendingDownIcon />} subtext="Soma de todos os custos" />
                 <StatCard title="Resultado Líquido Total" value={formatCurrency(overallStats.netResult)} icon={<ScaleIcon />} subtext="Lucro/Prejuízo geral" />
                 <StatCard title="Distância Total Percorrida" value={`${overallStats.totalKm.toLocaleString('pt-BR')} km`} icon={<ChartBarIcon className="h-6 w-6 text-purple-600" />} subtext="Soma de todos os trechos" />
+            </div>
+
+            {/* Indicadores por km */}
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+                <StatCard title="Receita por km" value={formatCurrency(km.revenuePerKm)} icon={<TrendingUpIcon />} subtext="Frete ÷ km rodados" />
+                <StatCard title="Custo por km" value={formatCurrency(km.costPerKm)} icon={<TrendingDownIcon />} subtext="Custos das viagens ÷ km" />
+                <StatCard title="Combustível por km" value={formatCurrency(km.fuelPerKm)} icon={<TrendingDownIcon />} subtext="Abastecimento ÷ km" />
+                <StatCard title="Km por viagem" value={`${Math.round(km.kmPerTrip).toLocaleString('pt-BR')} km`} icon={<ChartBarIcon className="h-6 w-6 text-purple-600" />} subtext="Média das fichas com hodômetro" />
+            </div>
+            {km.tripsWithKm < km.trips && (
+                <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-3">
+                    {km.trips - km.tripsWithKm} de {km.trips} ficha(s) sem hodômetro de entrada e saída. Elas ficam fora dos indicadores por km.
+                </p>
+            )}
+
+            {/* Resultado por veículo */}
+            <div className="bg-white p-6 rounded-lg shadow-md">
+                <h2 className="text-xl font-bold text-gray-800 mb-1 border-b pb-2">Resultado por Veículo</h2>
+                <p className="text-xs text-gray-500 mb-4">Fretes menos custos das viagens menos manutenção do período.{selectedDriverId !== 'all' && ' Com motorista selecionado, a manutenção do veículo entra inteira, porque ela não é separada por motorista.'}</p>
+                <div className="overflow-x-auto max-h-[400px]">
+                    <table className="w-full text-left text-sm">
+                        <thead className="bg-gray-50 sticky top-0">
+                            <tr>
+                                {['Placa', 'Viagens', 'Km', 'Faturamento', 'Custos das viagens', 'Manutenção', 'Resultado', 'Resultado/km'].map((label, index) => <th key={label} className={`p-3 font-semibold text-gray-600 ${index ? 'text-right' : ''}`}>{label}</th>)}
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {vehicles.map(v => (
+                                <tr key={plateKey(v.plate)} className="border-b hover:bg-gray-50">
+                                    <td className="p-3 font-medium text-gray-700">{v.plate}</td>
+                                    <td className="p-3 text-right">{v.trips}</td>
+                                    <td className="p-3 text-right">{v.km.toLocaleString('pt-BR')}</td>
+                                    <td className="p-3 text-right text-green-600">{formatCurrency(v.revenue)}</td>
+                                    <td className="p-3 text-right text-red-600">{formatCurrency(v.tripCost)}</td>
+                                    <td className="p-3 text-right text-red-600">{formatCurrency(v.maintenanceCost)}</td>
+                                    <td className={`p-3 text-right font-bold ${v.result >= 0 ? 'text-brand-600' : 'text-orange-600'}`}>{formatCurrency(v.result)}</td>
+                                    <td className="p-3 text-right text-gray-600">{v.km > 0 ? formatCurrency(v.result / v.km) : '—'}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                    {vehicles.length === 0 && <div className="text-center py-10 text-gray-500">Nenhum veículo com fichas ou manutenção nos filtros selecionados.</div>}
+                </div>
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
